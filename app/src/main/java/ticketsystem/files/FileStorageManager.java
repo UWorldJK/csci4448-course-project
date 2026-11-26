@@ -1,7 +1,8 @@
 package ticketsystem.files;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.SerializationFeature;
 import ticketsystem.tickets.Ticket;
 
 import java.io.File;
@@ -19,8 +20,10 @@ public class FileStorageManager {
 
     private FileStorageManager(String filePath, ObjectMapper objectMapper) {
         this.filePath = filePath;
-        this.objectMapper = objectMapper;
-        this.objectMapper.enable(SerializationFeature.INDENT_OUTPUT);
+        // Jackson 3 mappers are immutable, so build a copy with pretty-printing on.
+        this.objectMapper = objectMapper.rebuild()
+                .enable(SerializationFeature.INDENT_OUTPUT)
+                .build();
         this.tickets = new ArrayList<>();
 
         ensureTicketDirectoryAndFile();
@@ -55,7 +58,7 @@ public class FileStorageManager {
                         objectMapper.getTypeFactory().constructCollectionType(List.class, Ticket.class)
                 );
             }
-        } catch (IOException e) {
+        } catch (JacksonException e) {
             throw new RuntimeException("Failed to load tickets from backup", e);
         }
     }

@@ -1,12 +1,20 @@
 package ticketsystem.board;
 
-public interface IBoard {
-    void moveTicket();
-    void addTicket();
-    void getAllTickets();
-    void getTicketsByColumn();
+import ticketsystem.tickets.*;
+import java.util.List;
 
-    void addNewColumn();
-    void removeColumnHard();
-    void removeColumnSoft();
+public interface IBoard {
+  void moveTicket(Long ticketId, ColumnType newColumn);
+
+  void addTicket(Ticket ticket);
+
+  void removeTicket(Long ticketId);
+
+  List<Ticket> getAllTickets();
+
+  List<Ticket> getTicketsByColumn(ColumnType column);
+
+  void addNewColumn(ColumnType column);
+
+  void removeColumn(ColumnType column);
 }
