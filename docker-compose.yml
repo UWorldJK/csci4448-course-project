@@ -1,0 +1,33 @@
+services:
+  db:
+    image: postgres:17
+    environment:
+      # Local development credentials only
+      POSTGRES_DB: tickets
+      POSTGRES_USER: tickets
+      POSTGRES_PASSWORD: tickets
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tickets -d tickets"]
+      interval: 5s
+      retries: 10
+
+  app:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      # "db" is the compose service name; localhost inside the container is the app itself
+      DB_URL: jdbc:postgresql://db:5432/tickets
+      DB_USER: tickets
+      DB_PASSWORD: tickets
+      BACKUP_DIR: /app/backups
+    ports:
+      - "8080:8080"
+
+volumes:
+  pgdata:

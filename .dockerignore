@@ -5,3 +5,7 @@
 *.md
 build/
 .DS_Store
+**/build/
+app/bin/
+app/target/
+backups/

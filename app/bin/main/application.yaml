@@ -1,8 +1,0 @@
-spring:
-  application:
-    name: ticket-system
-management:
-  endpoints:
-    web:
-      exposure:
-        include: health,info

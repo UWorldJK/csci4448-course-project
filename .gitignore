@@ -10,3 +10,12 @@ build
 .settings/*
 .project
 .idea/*
+
+# Build output from Eclipse/VS Code and old Cucumber reports
+app/bin/
+app/target/
+.DS_Store
+
+# Board JSON exports written by FileStorageManager
+backups/
+app/backups/
