@@ -5,6 +5,7 @@ Feature: Details of Ticket Creation
 
   Scenario: Creating a BugFix ticket
     Given a kanban board with the following columns
+      | BACKLOG |
       | TODO |
       | IN_PROGRESS |
       | DONE |
@@ -16,6 +17,7 @@ Feature: Details of Ticket Creation
 
   Scenario: Creating a Story ticket
     Given a kanban board with the following columns
+      | BACKLOG |
       | TODO |
       | IN_PROGRESS |
       | IN_REVIEW |

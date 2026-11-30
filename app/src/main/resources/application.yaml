@@ -1,0 +1,19 @@
+spring:
+  application:
+    name: ticket-system
+  # Docker injects these through environment variables; the defaults match docker-compose.yml
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/tickets}
+    username: ${DB_USER:tickets}
+    password: ${DB_PASSWORD:tickets}
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+tickets:
+  backup-dir: ${BACKUP_DIR:./backups}

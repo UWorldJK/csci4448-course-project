@@ -3,6 +3,7 @@ package ticketsystem.board;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import ticketsystem.developer.Developer;
+import ticketsystem.exceptions.InvalidMoveException;
 import ticketsystem.factory.TicketFactory;
 import ticketsystem.tickets.*;
 
@@ -33,7 +34,7 @@ class BoardTest {
         columnTypes.add(ColumnType.IN_REVIEW);
         columnTypes.add(ColumnType.DONE);
 
-        board = Board.Builder.getNewBuilder("Project Board", ticketFactory)
+        board = Board.Builder.getNewBuilder("Project Board")
                 .createNColumns(columnTypes)
                 .addTeamDevelopers(List.of(dev1, dev2))
                 .build();
@@ -51,7 +52,7 @@ class BoardTest {
         columnTypes.add(ColumnType.TODO);
         columnTypes.add(ColumnType.DONE);
 
-        Board teamBoard = Board.Builder.getNewBuilder("Team Board", ticketFactory)
+        Board teamBoard = Board.Builder.getNewBuilder("Team Board")
                 .createNColumns(columnTypes)
                 .addTeamDevelopers(List.of(dev1, dev2, dev3))
                 .build();
@@ -83,7 +84,7 @@ class BoardTest {
         backlogTickets.add(bugFix);
         ticketsToAdd.put(ColumnType.BACKLOG, backlogTickets);
 
-        Board boardWithTickets = Board.Builder.getNewBuilder("Board with Tickets", ticketFactory)
+        Board boardWithTickets = Board.Builder.getNewBuilder("Board with Tickets")
                 .createNColumns(List.of(ColumnType.BACKLOG, ColumnType.DONE))
                 .addTeamDevelopers(List.of(dev1))
                 .addTickets(ticketsToAdd)
@@ -94,7 +95,7 @@ class BoardTest {
 
     @Test
     void testBoardWithSingleColumn() {
-        Board singleColumnBoard = Board.Builder.getNewBuilder("Single Column", ticketFactory)
+        Board singleColumnBoard = Board.Builder.getNewBuilder("Single Column")
                 .createNColumns(List.of(ColumnType.TODO))
                 .build();
 
@@ -108,7 +109,7 @@ class BoardTest {
             allColumns.add(type);
         }
 
-        Board fullBoard = Board.Builder.getNewBuilder("Full Board", ticketFactory)
+        Board fullBoard = Board.Builder.getNewBuilder("Full Board")
                 .createNColumns(allColumns)
                 .build();
 
@@ -117,7 +118,7 @@ class BoardTest {
 
     @Test
     void testBoardBuilderReturnsBoard() {
-        Board testBoard = Board.Builder.getNewBuilder("Test", ticketFactory)
+        Board testBoard = Board.Builder.getNewBuilder("Test")
                 .createNColumns(List.of(ColumnType.TODO))
                 .build();
 
@@ -126,7 +127,7 @@ class BoardTest {
 
     @Test
     void testBoardWithNoDevelopers() {
-        Board emptyDevBoard = Board.Builder.getNewBuilder("No Devs", ticketFactory)
+        Board emptyDevBoard = Board.Builder.getNewBuilder("No Devs")
                 .createNColumns(List.of(ColumnType.TODO, ColumnType.DONE))
                 .build();
 
@@ -135,7 +136,7 @@ class BoardTest {
 
     @Test
     void testBoardBuilderChaining() {
-        Board chainedBoard = Board.Builder.getNewBuilder("Chained", ticketFactory)
+        Board chainedBoard = Board.Builder.getNewBuilder("Chained")
                 .createNColumns(List.of(ColumnType.BACKLOG, ColumnType.TODO))
                 .addTeamDevelopers(List.of(dev1, dev2))
                 .build();
@@ -145,12 +146,12 @@ class BoardTest {
 
     @Test
     void testMultipleBoardsAreIndependent() {
-        Board board1 = Board.Builder.getNewBuilder("Board 1", ticketFactory)
+        Board board1 = Board.Builder.getNewBuilder("Board 1")
                 .createNColumns(List.of(ColumnType.TODO))
                 .addTeamDevelopers(List.of(dev1))
                 .build();
 
-        Board board2 = Board.Builder.getNewBuilder("Board 2", ticketFactory)
+        Board board2 = Board.Builder.getNewBuilder("Board 2")
                 .createNColumns(List.of(ColumnType.TODO, ColumnType.DONE))
                 .addTeamDevelopers(List.of(dev2))
                 .build();
@@ -177,7 +178,7 @@ class BoardTest {
         Map<ColumnType, List<Ticket>> ticketsMap = new EnumMap<>(ColumnType.class);
         ticketsMap.put(ColumnType.BACKLOG, stories);
 
-        Board storyBoard = Board.Builder.getNewBuilder("Story Board", ticketFactory)
+        Board storyBoard = Board.Builder.getNewBuilder("Story Board")
                 .createNColumns(List.of(ColumnType.BACKLOG, ColumnType.DONE))
                 .addTickets(ticketsMap)
                 .build();
@@ -221,7 +222,7 @@ class BoardTest {
         Map<ColumnType, List<Ticket>> ticketsMap = new EnumMap<>(ColumnType.class);
         ticketsMap.put(ColumnType.BACKLOG, mixedTickets);
 
-        Board mixedBoard = Board.Builder.getNewBuilder("Mixed Board", ticketFactory)
+        Board mixedBoard = Board.Builder.getNewBuilder("Mixed Board")
                 .createNColumns(List.of(ColumnType.BACKLOG, ColumnType.TODO, ColumnType.DONE))
                 .addTeamDevelopers(List.of(dev1, dev2))
                 .addTickets(ticketsMap)
@@ -239,10 +240,84 @@ class BoardTest {
         duplicateColumns.add(ColumnType.DONE);
         duplicateColumns.add(ColumnType.TODO); // Duplicate
 
-        Board dupBoard = Board.Builder.getNewBuilder("Dup", ticketFactory)
+        Board dupBoard = Board.Builder.getNewBuilder("Dup")
                 .createNColumns(duplicateColumns)
                 .build();
 
         assertNotNull(dupBoard);
+    }
+
+    @Test
+    void newTicketLandsInFirstColumn() {
+        Ticket story = ticketFactory.createStory("Login", "Feature", "Login page", dev1, Priority.HIGH);
+        board.addTicket(story);
+
+        assertEquals(ColumnType.BACKLOG, story.getStatus());
+        assertSame(board, story.getBoard());
+        assertEquals(List.of(story), board.getTicketsByColumn(ColumnType.BACKLOG));
+    }
+
+    @Test
+    void moveTicketChangesItsColumn() {
+        Ticket story = ticketFactory.createStory("Login", "Feature", "Login page", dev1, Priority.HIGH);
+        board.addTicket(story);
+
+        board.moveTicket(story, ColumnType.IN_PROGRESS);
+
+        assertEquals(ColumnType.IN_PROGRESS, story.getStatus());
+        assertEquals(List.of(story), board.getTicketsByColumn(ColumnType.IN_PROGRESS));
+        assertTrue(board.getTicketsByColumn(ColumnType.BACKLOG).isEmpty());
+    }
+
+    @Test
+    void moveToMissingColumnThrows() {
+        Ticket story = ticketFactory.createStory("Login", "Feature", "Login page", dev1, Priority.HIGH);
+        board.addTicket(story);
+
+        assertThrows(InvalidMoveException.class, () -> board.moveTicket(story, ColumnType.IN_PRODUCTION));
+        assertEquals(ColumnType.BACKLOG, story.getStatus());
+    }
+
+    @Test
+    void moveTicketNotOnBoardThrows() {
+        Ticket stranger = ticketFactory.createStory("Other", "Feature", "Other", dev1, Priority.LOW);
+
+        assertThrows(InvalidMoveException.class, () -> board.moveTicket(stranger, ColumnType.DONE));
+    }
+
+    @Test
+    void removeColumnWithTicketsThrows() {
+        Ticket story = ticketFactory.createStory("Login", "Feature", "Login page", dev1, Priority.HIGH);
+        board.addTicket(story);
+
+        assertThrows(InvalidMoveException.class, () -> board.removeColumn(ColumnType.BACKLOG));
+        board.removeColumn(ColumnType.IN_REVIEW);
+        assertFalse(board.getColumns().contains(ColumnType.IN_REVIEW));
+    }
+
+    @Test
+    void columnsComeBackInLifecycleOrder() {
+        Board shuffled = Board.Builder.getNewBuilder("Shuffled")
+                .createNColumns(List.of(ColumnType.DONE, ColumnType.BACKLOG, ColumnType.IN_PROGRESS))
+                .build();
+
+        assertEquals(List.of(ColumnType.BACKLOG, ColumnType.IN_PROGRESS, ColumnType.DONE),
+                List.copyOf(shuffled.getColumns()));
+    }
+
+    @Test
+    void builderPlacesTicketsInRequestedColumns() {
+        Ticket bug = ticketFactory.createBugFix("Crash", "Bug", "Fix crash", dev1, Priority.HIGHEST);
+        Board withTicket = Board.Builder.getNewBuilder("Seeded")
+                .createNColumns(List.of(ColumnType.BACKLOG, ColumnType.DONE))
+                .addTickets(Map.of(ColumnType.DONE, List.of(bug)))
+                .build();
+
+        assertEquals(List.of(bug), withTicket.getTicketsByColumn(ColumnType.DONE));
+    }
+
+    @Test
+    void builderRejectsBlankName() {
+        assertThrows(IllegalArgumentException.class, () -> Board.Builder.getNewBuilder(" ").build());
     }
 }

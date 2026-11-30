@@ -1,89 +1,200 @@
 package ticketsystem.board;
 
+import jakarta.persistence.CascadeType;
+import jakarta.persistence.CollectionTable;
+import jakarta.persistence.Column;
+import jakarta.persistence.ElementCollection;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.FetchType;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.ManyToMany;
+import jakarta.persistence.OneToMany;
 import ticketsystem.developer.Developer;
-import ticketsystem.factory.TicketFactory;
+import ticketsystem.exceptions.InvalidMoveException;
+import ticketsystem.exceptions.TicketNotFoundException;
 import ticketsystem.tickets.Ticket;
 
 import java.util.ArrayList;
-import java.util.EnumMap;
+import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
+@Entity
 public class Board implements IBoard {
-    private final EnumMap<ColumnType, Column> columns;
-    private final List<Developer> devs;
-    private final String name;
 
-    private Board(String name) {
-        this.name = name;
-        this.columns = new EnumMap<>(ColumnType.class);
-        this.devs = new ArrayList<>();
+  @Id
+  @GeneratedValue(strategy = GenerationType.IDENTITY)
+  private Long id;
+
+  private String name;
+
+  @ElementCollection(fetch = FetchType.EAGER)
+  @CollectionTable(name = "board_columns")
+  @Column(name = "column_type")
+  @Enumerated(EnumType.STRING)
+  private Set<ColumnType> columns = new HashSet<>();
+
+  // A ticket's status decides which column it is in; the board just holds the tickets.
+  @OneToMany(mappedBy = "board", cascade = CascadeType.ALL, orphanRemoval = true)
+  private List<Ticket> tickets = new ArrayList<>();
+
+  @ManyToMany
+  private List<Developer> devs = new ArrayList<>();
+
+  // Required by JPA
+  protected Board() {
+  }
+
+  private Board(String name) {
+    this.name = name;
+  }
+
+  // New tickets land in the board's first column.
+  public void addTicket(Ticket ticket) {
+    addTicket(ticket, firstColumn());
+  }
+
+  public void addTicket(Ticket ticket, ColumnType column) {
+    requireColumn(column);
+    ticket.placeOnBoard(this, column);
+    if (!tickets.contains(ticket)) {
+      tickets.add(ticket);
+    }
+  }
+
+  public void moveTicket(Long ticketId, ColumnType newColumn) {
+    moveTicket(findTicket(ticketId), newColumn);
+  }
+
+  public void moveTicket(Ticket ticket, ColumnType newColumn) {
+    if (!tickets.contains(ticket)) {
+      throw new InvalidMoveException("Ticket is not on board '" + name + "'");
+    }
+    requireColumn(newColumn);
+    ticket.placeOnBoard(this, newColumn);
+  }
+
+  public void removeTicket(Long ticketId) {
+    removeTicket(findTicket(ticketId));
+  }
+
+  public void removeTicket(Ticket ticket) {
+    tickets.remove(ticket);
+  }
+
+  public Ticket findTicket(Long ticketId) {
+    return tickets.stream()
+        .filter(t -> ticketId.equals(t.getId()))
+        .findFirst()
+        .orElseThrow(() -> new TicketNotFoundException(ticketId));
+  }
+
+  public List<Ticket> getTicketsByColumn(ColumnType column) {
+    return tickets.stream()
+        .filter(ticket -> ticket.getStatus().equals(column))
+        .toList();
+  }
+
+  public List<Ticket> getAllTickets() {
+    return List.copyOf(tickets);
+  }
+
+  public void addNewColumn(ColumnType column) {
+    columns.add(column);
+  }
+
+  // Refuses to drop a column that still has tickets, so no ticket is left without a column.
+  public void removeColumn(ColumnType column) {
+    if (!getTicketsByColumn(column).isEmpty()) {
+      throw new InvalidMoveException("Column " + column + " still has tickets; move them first");
+    }
+    columns.remove(column);
+  }
+
+  // Returned in ColumnType order, which is the order the board displays them.
+  public Set<ColumnType> getColumns() {
+    Set<ColumnType> ordered = EnumSet.noneOf(ColumnType.class);
+    ordered.addAll(columns);
+    return ordered;
+  }
+
+  public void addDeveloper(Developer developer) {
+    if (!devs.contains(developer)) {
+      devs.add(developer);
+    }
+  }
+
+  public boolean hasDeveloper(Developer developer) {
+    return devs.contains(developer);
+  }
+
+  public Long getId() {
+    return id;
+  }
+
+  public String getName() {
+    return name;
+  }
+
+  public List<Developer> getDevs() {
+    return List.copyOf(devs);
+  }
+
+  private ColumnType firstColumn() {
+    return getColumns().stream()
+        .findFirst()
+        .orElseThrow(() -> new InvalidMoveException("Board '" + name + "' has no columns"));
+  }
+
+  private void requireColumn(ColumnType column) {
+    if (!columns.contains(column)) {
+      throw new InvalidMoveException("Board '" + name + "' has no " + column + " column");
+    }
+  }
+
+  public static class Builder {
+    private final Board board;
+
+    private Builder(String name) {
+      this.board = new Board(name);
     }
 
-    public void moveTicket() {}
-    public void addTicket() {}
-    public void getAllTickets() {}
-    public void getTicketsByColumn() {}
-
-    public void addNewColumn() {}
-    public void removeColumnHard() {}
-    public void removeColumnSoft() {}
-
-    public EnumMap<ColumnType, Column> getColumns() {
-        return columns;
+    public static Builder getNewBuilder(String name) {
+      return new Builder(name);
     }
 
-    public String getName() {
-        return name;
+    public Builder createNColumns(List<ColumnType> columnTypes) {
+      board.columns.addAll(columnTypes);
+      return this;
     }
 
-    public List<Developer> getDevs() {
-        return devs;
+    public Builder addTeamDevelopers(List<Developer> developers) {
+      developers.forEach(board::addDeveloper);
+
+      return this;
     }
 
-
-
-    public static class Builder {
-        private final Board board;
-        private final TicketFactory ticketFactory;
-
-        private Builder(String name, TicketFactory ticketFactory) {
-            this.board = new Board(name);
-            this.ticketFactory = ticketFactory;
+    // Columns must be created first; tickets for a missing column are rejected.
+    public Builder addTickets(Map<ColumnType, List<Ticket>> tickets) {
+      for (Map.Entry<ColumnType, List<Ticket>> entry : tickets.entrySet()) {
+        for (Ticket ticket : entry.getValue()) {
+          board.addTicket(ticket, entry.getKey());
         }
-
-        public static Builder getNewBuilder(String name, TicketFactory ticketFactory) {
-            return new Builder(name, ticketFactory);
-        }
-
-        public Builder createNColumns(List<ColumnType> columnTypes) {
-            for (ColumnType type: columnTypes) {
-                board.columns.put(type, new Column());
-            }
-            return this;
-        }
-
-        public Builder addTeamDevelopers(List<Developer> developers) {
-            board.devs.addAll(developers);
-
-            return this;
-        }
-
-        public Builder addTickets(Map<ColumnType, List<Ticket>> tickets) {
-            for (Map.Entry<ColumnType, List<Ticket>> entry : tickets.entrySet()) {
-                ColumnType columnType = entry.getKey();
-                List<Ticket> ticketList = entry.getValue();
-
-                Column column = board.columns.get(columnType);
-                if (column != null) {
-                    column.tickets.addAll(ticketList);
-                }
-            }
-            return this;
-        }
-
-        public Board build() {
-            return board;
-        }
+      }
+      return this;
     }
+
+    public Board build() {
+      if (board.name == null || board.name.isBlank()) {
+        throw new IllegalArgumentException("Board name is required");
+      }
+      return board;
+    }
+  }
 }
