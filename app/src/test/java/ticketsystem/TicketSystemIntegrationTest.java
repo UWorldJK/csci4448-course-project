@@ -6,7 +6,6 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
-import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -23,7 +22,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 @Testcontainers(disabledWithoutDocker = true)
-@TestPropertySource(properties = "tickets.backup-dir=build/test-backups")
 class TicketSystemIntegrationTest {
 
     @Container
@@ -94,9 +92,6 @@ class TicketSystemIntegrationTest {
                 .content("""
                         {"status":"IN_REVIEW"}"""), 409);
         send(get("/api/tickets/999999"), 404);
-
-        // Export writes the JSON snapshot
-        send(post("/api/boards/" + board + "/export"), 204);
 
         // Deleting the epic keeps its story but unlinks it
         send(delete("/api/tickets/" + epic), 204);

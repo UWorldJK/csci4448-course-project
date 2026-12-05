@@ -15,5 +15,3 @@ management:
     web:
       exposure:
         include: health,info
-tickets:
-  backup-dir: ${BACKUP_DIR:./backups}

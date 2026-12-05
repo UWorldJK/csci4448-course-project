@@ -654,36 +654,6 @@
               ]
             }
           }
-        },
-        {
-          "name": "Export board to JSON",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 204\", () => pm.response.to.have.status(204));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/api/boards/{{boardId}}/export",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "boards",
-                "{{boardId}}",
-                "export"
-              ]
-            }
-          }
         }
       ]
     },

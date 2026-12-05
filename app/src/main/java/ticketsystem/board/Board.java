@@ -25,25 +25,44 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+// Entity means that I want this class to be managed by the JPA and represented in the db.
+// It does not yet say anything about how we are going to represent this
 @Entity
 public class Board implements IBoard {
 
+  // the @Id annotation tells the JPA that this is going to be our primary key
+  // the @GeneratedValue just says that this just should be created automatically
   @Id
-  @GeneratedValue(strategy = GenerationType.IDENTITY)
+  @GeneratedValue(strategy = GenerationType.IDENTITY) // Identity means we create this ID when it is inserted into a new
+                                                      // ROW
   private Long id;
 
   private String name;
 
+  // Fields like name and whatever are automatically turned into columns,
+  // however java collections like a Map, Set, List, ArrayList, e.t.c, need
+  // special handling is required
+
+  // We are not going to make this an entity because it does not needs its own ID
+  // it is really just a table containing
+  // the different types
+  // So here we are going to create a separate table for our Columns
   @ElementCollection(fetch = FetchType.EAGER)
+  // This is going to name the table board columns
   @CollectionTable(name = "board_columns")
+  // Store the column as readable words
   @Column(name = "column_type")
+  // Store enums as numeric strings
   @Enumerated(EnumType.STRING)
   private Set<ColumnType> columns = new HashSet<>();
 
-  // A ticket's status decides which column it is in; the board just holds the tickets.
+  // A ticket's status decides which column it is in; the board just holds the
+  // tickets.
+  // One board has many tickets
   @OneToMany(mappedBy = "board", cascade = CascadeType.ALL, orphanRemoval = true)
   private List<Ticket> tickets = new ArrayList<>();
 
+  // One developer can have many boards and one developer can have many boards
   @ManyToMany
   private List<Developer> devs = new ArrayList<>();
 
@@ -51,6 +70,7 @@ public class Board implements IBoard {
   protected Board() {
   }
 
+  // We have this private constructor because we are going to have a BoardBuilder
   private Board(String name) {
     this.name = name;
   }
@@ -109,7 +129,8 @@ public class Board implements IBoard {
     columns.add(column);
   }
 
-  // Refuses to drop a column that still has tickets, so no ticket is left without a column.
+  // Refuses to drop a column that still has tickets, so no ticket is left without
+  // a column.
   public void removeColumn(ColumnType column) {
     if (!getTicketsByColumn(column).isEmpty()) {
       throw new InvalidMoveException("Column " + column + " still has tickets; move them first");

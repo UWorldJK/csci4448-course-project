@@ -6,293 +6,359 @@ Jacob Kurry and Chiranth
 
 ## Project Overview
 
-A comprehensive ticket management system for tracking stories, bugs, and epics with support for Git branch management, status tracking, and REST API integration.
+A ticket management system in the style of Jira. It tracks stories, bug fixes and epics on Kanban boards and exposes everything through a REST API. It is built with Spring Boot, stores its data in PostgreSQL and runs in Docker.
 
-## Architecture & Design Patterns
+**Stack:** Java 25, Gradle 9.7.1, Spring Boot 4.1.3 (Spring Framework 7, Hibernate 7, Jackson 3), PostgreSQL 17, Testcontainers, JUnit 6, Cucumber 8.1.0, JaCoCo.
 
-### Core Domain Classes
+## Running the project
 
-#### GitBranch.java
+Run the whole stack (Postgres and the app) in Docker:
 
-```java
-public class GitBranch {
-    String name;
-    String repository;
-    Integer numberOfCommits;
-
-    void make();
-    void merge();
-    void rebase();
-}
+```bash
+docker compose up --build
+curl localhost:8080/actuator/health    # {"status":"UP"}
 ```
 
-#### Ticket.java (Abstract Base Class)
+Or run only the database in Docker and the app with Gradle:
+
+```bash
+docker compose up -d db
+./gradlew bootRun
+```
+
+The app reads its database settings from `DB_URL`, `DB_USER` and `DB_PASSWORD`. The defaults in `app/src/main/resources/application.yaml` match `docker-compose.yml`. Those credentials are for local development only.
+
+A Postman collection that walks through every endpoint is in `postman/TicketSystem.postman_collection.json`.
+
+## Architecture
+
+```
+HTTP request
+   │
+   ▼
+Controllers (TicketController, BoardController, DeveloperController)
+   │  JSON <-> DTO records (api.dto)
+   ▼
+TicketManagementFacade (@Service, @Transactional)      ← Facade
+   │        │                 │
+   │        ▼                 ▼
+   │   TicketFactory     TicketEventPublisher           ← Factory, Observer subject
+   │                          │
+   │                          ▼
+   │                     IObserver beans (StatusChange, AssigneeChange, DueDate)
+   ▼
+Spring Data repositories (TicketRepository, BoardRepository, DeveloperRepository)
+   │
+   ▼
+PostgreSQL
+```
+
+### Package layout
+
+```
+ticketsystem/
+  TicketSystemApplication.java
+  api/            ← TicketController, BoardController, DeveloperController, GlobalExceptionHandler
+    dto/          ← request and response records
+  board/          ← Board, IBoard, ColumnType
+  developer/      ← Developer
+  tickets/        ← Ticket, Story, BugFix, Epic, Priority
+  factory/        ← TicketFactory
+  facade/         ← TicketManagementFacade
+  observers/      ← IObserver, IObservable, TicketEventPublisher, concrete observers
+  events/         ← Event
+  repository/     ← TicketRepository, BoardRepository, DeveloperRepository
+  exceptions/     ← TicketNotFoundException, BoardNotFoundException, DeveloperNotFoundException, InvalidMoveException
+```
+
+### Key design decisions
+
+1. **A ticket's status decides its column.** Each `Ticket` has a `ColumnType status`. A `Board` stores which columns it has and finds a column's tickets by filtering on status.
+2. **The entities are the domain classes.** `Ticket`, `Board` and `Developer` carry their JPA annotations directly.
+3. **Entities never go over HTTP.** Controllers take and return DTO records. The facade builds the DTOs inside its transaction, so lazy relations can still be read.
+4. **The facade is the Observer subject**, through `TicketEventPublisher`. Entities are reloaded from the database on every request, so a list of observers stored on a `Ticket` would be lost.
+
+## Domain classes
+
+#### Ticket (abstract)
+
+All ticket types share one `tickets` table. The `ticket_type` column says which subclass a row is.
 
 ```java
+@Entity
+@Inheritance(strategy = InheritanceType.SINGLE_TABLE)
 public abstract class Ticket {
-    String assignee;
-    String assignedBy;
-    String epicName;
-    String featureType;
-    String statementOfWork;
+    Long id;
+    String title;
+    ColumnType status = ColumnType.BACKLOG;
+    Board board;
+    Epic epic;                 // parent epic, for stories and bug fixes
+    String featureType;        // required
+    String taskDescription;
+    Developer assignedBy;
+    Developer assignee;
+    Priority priority;         // HIGHEST, HIGH, MEDIUM, LOW, LOWEST
     OffsetDateTime dueDate;
+    Integer pointEstimate;
 
-    GitBranch branch;
-    Integer pointValue;
-
-    abstract void addTestResults();
-    abstract void changeStatus();
+    void placeOnBoard(Board board, ColumnType column);
 }
 ```
 
-#### Story.java
+Two tickets are equal when they have the same database id. An unsaved ticket is only equal to itself.
+
+#### Story, BugFix, Epic
 
 ```java
 public class Story extends Ticket {
     String featureDetails;
-
-    void addTestResults();
-    void changeStatus();
 }
-```
 
-#### BugFix.java
-
-```java
 public class BugFix extends Ticket {
     String bugDescription;
-
-    void addTestResults();
-    void changeStatus();
 }
-```
 
-#### Epic.java
-
-```java
 public class Epic extends Ticket {
     String epicGoals;
     String releaseName;
+    List<Ticket> children;     // stories and bug fixes
 
-    List<Ticket> userStories;
-    List<Ticket> bugFixes;
-
-    void addTestResults();
-    void changeStatus();
+    void addStory(Story story);
+    void addBugFix(BugFix bugFix);
+    void removeChild(Ticket child);
+    void releaseChildren();    // unlinks every child, e.g. before the epic is deleted
+    List<Story> getStories();
+    List<BugFix> getBugFixes();
 }
 ```
 
-#### Board.java (Kanban Board)
+Adding a child to an epic sets both sides of the link. A child that already belongs to another epic is moved.
+
+#### Board
 
 ```java
-public class Board {
-    String boardName;
-    String projectName;
+public class Board implements IBoard {
+    Long id;
+    String name;
+    Set<ColumnType> columns;   // BACKLOG, TODO, READY, IN_PROGRESS, IN_REVIEW, DONE, IN_PRODUCTION
+    List<Ticket> tickets;
+    List<Developer> devs;
 
-    List<Ticket> backlog;
-    List<Ticket> inProgress;
-    List<Ticket> inReview;
-    List<Ticket> done;
-
-    void addTicket(Ticket ticket);
-    void moveTicket(Ticket ticket, String status);
-    void removeTicket(Ticket ticket);
-    List<Ticket> getTicketsByStatus(String status);
-    void displayBoard();
+    void addTicket(Ticket ticket);                       // lands in the first column
+    void addTicket(Ticket ticket, ColumnType column);
+    void moveTicket(Long ticketId, ColumnType newColumn);
+    void moveTicket(Ticket ticket, ColumnType newColumn);
+    void removeTicket(Long ticketId);
+    Ticket findTicket(Long ticketId);
+    List<Ticket> getAllTickets();
+    List<Ticket> getTicketsByColumn(ColumnType column);
+    Set<ColumnType> getColumns();                        // in ColumnType order
+    void addNewColumn(ColumnType column);
+    void removeColumn(ColumnType column);                // refuses while the column has tickets
+    void addDeveloper(Developer developer);
+    boolean hasDeveloper(Developer developer);
 }
 ```
 
-Represents a Kanban board with columns for different ticket statuses. When tickets are updated, their position on the board changes automatically.
+Moving a ticket to a column the board doesn't have throws `InvalidMoveException`.
 
-### Design Patterns
+#### Developer
 
-#### 1. Facade Pattern - TicketManagementFacade.java
+A `Developer` has an `id` and a `name`. A ticket can only be assigned to a developer who is on the ticket's board.
+
+## Design patterns
+
+#### 1. Facade: `TicketManagementFacade`
+
+The facade is the single entry point for the REST API. Controllers call it and never touch the factory, the repositories or the observers directly. Every method returns DTOs.
 
 ```java
+@Service
+@Transactional
 public class TicketManagementFacade {
-    private TicketFactory factory;
-    private Board board;
-    private DatabaseConnection db;
-    private List<TicketObserver> observers;
+    // Tickets
+    TicketResponse createTicket(Long boardId, CreateTicketRequest request);
+    TicketResponse getTicket(Long id);
+    List<TicketResponse> listTickets();
+    TicketResponse updateTicket(Long id, UpdateTicketRequest request);
+    void deleteTicket(Long id);
+    TicketResponse moveTicket(Long id, ColumnType target);
+    TicketResponse assignTicket(Long id, Long developerId);
 
-    public Ticket createAndAddTicket(String type, String title, String assignee);
-    public void updateTicketStatus(Ticket ticket, String newStatus);
-    public void notifyAllObservers(Ticket ticket);
-    public List<Ticket> getTicketsByStatus(String status);
-    public Board getBoard();
+    // Boards
+    BoardResponse createBoard(CreateBoardRequest request);
+    BoardResponse getBoard(Long id);
+    List<BoardResponse> listBoards();
+    List<TicketSummary> getColumn(Long boardId, ColumnType column);
+    BoardResponse addDeveloperToBoard(Long boardId, Long developerId);
+
+    // Developers
+    DeveloperResponse createDeveloper(String name);
+    List<DeveloperResponse> listDevelopers();
 }
 ```
 
-Provides a simplified, unified interface to the complex subsystem of Ticket creation, Board management, Filesystem persistence, and Observer notifications.
-Users interfacing with our service interact with the facade instead of directly orchestrating multiple components.
+#### 2. Factory: `TicketFactory`
 
-#### 2. Factory Pattern - TicketFactory.java
+`create(CreateTicketRequest, Developer)` builds the right `Ticket` subclass from a create request. It switches over the sealed `CreateTicketRequest` type, so adding a ticket type without a case in the factory is a compile error.
 
 ```java
-public class TicketFactory {
-    Ticket createStory();
-    Ticket createEpic();
-    Ticket createBugFix();
-}
+public Ticket create(CreateTicketRequest request, Developer assignedBy);
+public Ticket createStory(String featureDetails, String featureType, String taskDescription, Developer assignedBy, Priority priority);
+public Ticket createBugFix(String bugDescription, String featureType, String taskDescription, Developer assignedBy, Priority priority);
+public Ticket createEpic(String epicGoals, String releaseName, String featureType, String taskDescription, Developer assignedBy, Priority priority);
 ```
 
-Creates different ticket types while decoupling the creation logic from client code. This will be useful across testing scenarios and unit tests.
-
-#### 2. Singleton Pattern - FileStorgeManager.java
+#### 3. Observer: `TicketEventPublisher` and `IObserver`
 
 ```java
-public class FileStorgeManager {
-    private final String filePath;
+public interface IObserver {
+    void update(Event event, Ticket ticket);
+}
 
-    private FileStorgeManager() {
-    }
-
-    // SpringBoot required that we be thread safe.
-    public static synchronized FileStorgeManager getInstance() {
-        if (instance == null) {
-            instance = new FileStorgeManager();
-        }
-        return instance;
-    }
-
-    // Still working on the exact implementation and naming of these methods.
-    void createTicketFile();
-    void updateFile();
-
+public interface IObservable {
+    void attach(IObserver observer);
+    void remove(IObserver observer);
+    void notifyObservers(Event event, Ticket ticket);
 }
 ```
 
-Ensures a single file storage manager instance throughout the application, managing all filesystem interactions.
+`TicketEventPublisher` is the subject. Spring passes every `IObserver` bean into its constructor, so a new observer only needs `@Component` to start receiving events. The facade publishes an `Event` (`CREATE`, `UPDATE`, `DELETE`, `REASSIGN`, `STATUS_CHANGE`) after each change.
 
-#### 3. Observer Pattern - TicketObserver.java
+Each observer ignores events it doesn't handle:
+
+- **StatusChangeObserver** logs `STATUS_CHANGE` events.
+- **AssigneeChangeObserver** logs `REASSIGN` events.
+- **DueDateObserver** logs a warning on `CREATE` or `UPDATE` when an unfinished ticket is due within 48 hours or is overdue.
+
+#### 4. Builder: `Board.Builder`
 
 ```java
-public interface TicketObserver {
-    void update(Ticket ticket);
+Board board = Board.Builder.getNewBuilder("Sprint 1")
+        .createNColumns(List.of(ColumnType.BACKLOG, ColumnType.IN_PROGRESS, ColumnType.DONE))
+        .addTeamDevelopers(team)
+        .addTickets(ticketsByColumn)
+        .build();
+```
+
+`build()` rejects a blank name. `addTickets` rejects tickets for a column that wasn't created first.
+
+## REST API
+
+| Method | Path | Body | Success |
+|---|---|---|---|
+| `POST` | `/api/developers` | `{ "name": "..." }` | 201 |
+| `GET` | `/api/developers` | – | 200 |
+| `POST` | `/api/boards` | `{ "name": "...", "columns": [...], "developerIds": [...] }` | 201 |
+| `GET` | `/api/boards` | – | 200 |
+| `GET` | `/api/boards/{id}` | – | 200 |
+| `GET` | `/api/boards/{id}/columns/{column}` | – | 200 |
+| `POST` | `/api/boards/{id}/tickets` | create ticket | 201 |
+| `POST` | `/api/boards/{id}/developers` | `{ "developerId": 1 }` | 200 |
+| `GET` | `/api/tickets` | – | 200 |
+| `GET` | `/api/tickets/{id}` | – | 200 |
+| `PUT` | `/api/tickets/{id}` | update ticket | 200 |
+| `DELETE` | `/api/tickets/{id}` | – | 204 |
+| `PATCH` | `/api/tickets/{id}/status` | `{ "status": "IN_PROGRESS" }` | 200 |
+| `PATCH` | `/api/tickets/{id}/assignee` | `{ "developerId": 1 }` | 200 |
+
+`GET /actuator/health` and `GET /actuator/info` are also exposed.
+
+### Creating a ticket
+
+`POST /api/boards/{boardId}/tickets`. The `type` field (`STORY`, `BUG_FIX` or `EPIC`) picks the subclass.
+
+```json
+{
+  "type": "STORY",
+  "title": "User login",
+  "description": "Email and password login",
+  "featureType": "Feature",
+  "priority": "HIGH",
+  "assignedById": 1,
+  "dueDate": "2026-12-31T00:00:00Z",
+  "pointValue": 3,
+  "epicId": 5,
+  "featureDetails": "Email + password login"
 }
 ```
 
-**Concrete Observers:**
+- Every type needs `title`, `featureType`, `priority` and `assignedById`.
+- `BUG_FIX` needs `bugDescription`. `EPIC` needs `epicGoals` and can take `releaseName`.
+- `epicId` is only for stories and bug fixes. The epic must be on the same board.
+- New tickets go into the board's first column.
 
-- **StatusChangeObserver.java** - Notifies stakeholders when ticket status changes
-- **AssigneeChangeObserver.java** - Alerts when ticket assignment changes
-- **DueDateObserver.java** - Sends reminders as due dates approach
-- **TestResultsObserver.java** - Triggers notifications when test results are added
+`PUT /api/tickets/{id}` takes `title`, `description`, `priority`, `dueDate` and `pointValue`. Fields left out keep their current value.
 
-The `Ticket` class maintains a list of observers and notifies them when state changes occur.
+### Responses
 
-### Testing
+Ticket responses leave out null fields, such as `bugDescription` on a story or `assignee` when nobody is assigned. Epic responses list `storyIds` and `bugFixIds`.
 
-We plan to use Gherkin and Cucumber to create BDD tests and also TDD using JUnit. It becomes slightly challenging to make sure that we achieve 100%
-test coverage on our endpoints and ensure the JSON schema is being.
-Deserialized correctly.
+A board response contains every column on the board, in `ColumnType` order, even when a column is empty:
+
+```json
+{
+  "id": 3,
+  "name": "Sprint 1",
+  "columns": {
+    "BACKLOG":     [ { "id": 42, "type": "STORY", "title": "User login", "priority": "HIGH" } ],
+    "IN_PROGRESS": [],
+    "DONE":        []
+  },
+  "developers": [ { "id": 1, "name": "Chiranth" } ]
+}
+```
+
+### Errors
+
+`GlobalExceptionHandler` turns exceptions into RFC 9457 `ProblemDetail` responses:
+
+| Exception | Status |
+|---|---|
+| `TicketNotFoundException`, `BoardNotFoundException`, `DeveloperNotFoundException` | 404 |
+| `InvalidMoveException` (missing column, developer not on the board) | 409 |
+| `IllegalArgumentException` (bad epic link, blank board name) | 400 |
+| Failed `@Valid` checks, unreadable JSON | 400 |
+
+```json
+{
+  "type": "about:blank",
+  "title": "Not Found",
+  "status": 404,
+  "detail": "Ticket 99 not found",
+  "instance": "/api/tickets/99"
+}
+```
+
+## Testing
+
+```bash
+./gradlew test     # runs every test and writes the JaCoCo report
+./gradlew check    # also fails the build if method coverage is below 50%
+```
+
+- **Unit tests** cover `Ticket`, `Story`, `BugFix`, `Epic`, `Board`, `TicketFactory`, the observers and `TicketManagementFacade`. The facade tests mock the repositories, so they need no database.
+- **Controller tests** use `@WebMvcTest` with a mocked facade (`BoardControllerTest`, `TicketControllerTest`).
+- **Integration test:** `TicketSystemIntegrationTest` starts the whole app against a Postgres container from Testcontainers. It runs only when Docker is running and is skipped otherwise.
+- **BDD:** the Cucumber scenarios in `app/src/test/resources/features/` run through `RunCucumberTest`. The step definitions are in `ticketsystem.stepdefs`.
+
+Reports:
+
+- Coverage: `app/build/reports/jacoco/test/html/index.html`
+- Cucumber: `app/build/reports/cucumber.html`
+
+Example scenario:
 
 ```gherkin
-Feature: Details of Ticket Creation
-  As a scrum master I want to be able to create Tickets
-  I want to ensure the lifecycle of a ticket created by me and assigned to a Developer
-  I want to update, retrieve and analyze tickets
-
-  Scenario: Creating a BugFix ticket
-    Creating a kanban board with the following
-      | Backlog |
-      | In-Progress |
-      | Done |
-
-    And a BugFix ticket in the Backlog
-    And a developer John is assigned to the BufFix ticket
-
-    When John finishes the BugFix ticket
-
-    Then Done column contains BugFix ticket
-    And BugFix status is set to Done
+Scenario: Creating a BugFix ticket
+  Given a kanban board with the following columns
+    | BACKLOG |
+    | TODO |
+    | IN_PROGRESS |
+    | DONE |
+  And a BugFix ticket in the Backlog
+  And a developer John is assigned to the BugFix ticket
+  When John finishes the BugFix ticket
+  Then Done column contains BugFix ticket
+  And BugFix status is set to Done
 ```
-
-```java
-@WebMvcTest(TicketController.class)
-class TicketControllerTest {
-    @Autowired MockMvc mvc;
-    @MockitoBean TicketService service;   // @MockBean on Boot < 3.4
-
-    @Test
-    void postCreatesTicket() throws Exception {
-        when(service.create(any())).thenReturn(new Ticket(1L, "Broken login", "HIGH"));
-
-        mvc.perform(post("/tickets")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("""
-                    {"title":"Broken login","priority":"HIGH"}
-                    """))
-           .andExpect(status().isCreated())
-           .andExpect(jsonPath("$.id").value(1));
-    }
-
-    @Test
-    void getReturns404WhenMissing() throws Exception {
-        when(service.findById(99L)).thenThrow(new TicketNotFoundException(99L));
-        mvc.perform(get("/tickets/99")).andExpect(status().isNotFound());
-    }
-}
-```
-
-### REST API Integration
-
-#### TicketController.java
-
-REST endpoints for managing tickets implemented with SpringBoot:
-
-```
-GET    /api/tickets           - Retrieve all tickets
-GET    /api/tickets/{id}      - Get specific ticket
-POST   /api/tickets           - Create new ticket
-PUT    /api/tickets/{id}      - Update ticket
-DELETE /api/tickets/{id}      - Delete ticket
-POST   /api/tickets/{id}/status - Change ticket status
-```
-
-#### BoardController.java
-
-REST endpoints for managing boards:
-
-```
-GET    /api/boards            - Retrieve all boards
-GET    /api/boards/{id}       - Get specific board with all tickets
-GET    /api/boards/{id}/backlog     - Get backlog tickets
-GET    /api/boards/{id}/in-progress - Get in-progress tickets
-GET    /api/boards/{id}/in-review   - Get in-review tickets
-GET    /api/boards/{id}/done        - Get completed tickets
-POST   /api/boards            - Create new board
-PUT    /api/boards/{id}/tickets/{ticketId}/move - Move ticket to different status
-```
-
-#### Data Flow
-
-1. **REST Request** → Controller (TicketController or BoardController) receives HTTP request
-2. **Service Layer** → Business logic processes request
-3. **Board/Ticket Management** → Board maintains ticket organization, Ticket manages individual data
-4. **Database Layer** → DatabaseConnection (Singleton) persists changes
-5. **Observer Notification** → Changes trigger registered observers (status changes, assignments, etc.)
-6. **REST Response** → JSON response with updated board state or ticket details returned to client
-
-#### Example: Updating a Ticket Status
-
-```
-PUT /api/tickets/{id}/status
-Request: { "newStatus": "in-progress" }
-→ TicketObserver notifies all listeners
-→ Board.moveTicket() automatically updates ticket position
-→ DatabaseConnection persists the change
-→ GET /api/boards/{id} reflects the updated board layout
-```
-
-## Class Dependencies
-
-- `TicketManagementFacade` - Centralized access point for all ticket and board operations
-  - Depends on `TicketFactory` for creating tickets
-  - Depends on `Board` for managing ticket organization
-  - Depends on `DatabaseConnection` (Singleton) for persistence
-  - Manages `TicketObserver` notifications
-- `Ticket` depends on `GitBranch` for branch management
-- `Board` maintains collections of `Ticket` objects organized by status
-- `TicketController` and `BoardController` delegate to `TicketManagementFacade`
-- `TicketObserver` implementations listen to `Ticket` state changes

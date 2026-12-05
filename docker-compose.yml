@@ -25,7 +25,6 @@ services:
       DB_URL: jdbc:postgresql://db:5432/tickets
       DB_USER: tickets
       DB_PASSWORD: tickets
-      BACKUP_DIR: /app/backups
     ports:
       - "8080:8080"
 
