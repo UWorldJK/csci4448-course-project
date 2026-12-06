@@ -132,8 +132,6 @@ public class TicketManagementFacade {
     return TicketResponse.from(ticket);
   }
 
-  // ---- Boards ----
-
   // takes that board request object we defined in dto and creates a board from it
   public BoardResponse createBoard(CreateBoardRequest request) {
     List<Developer> team = request.developerIds() == null

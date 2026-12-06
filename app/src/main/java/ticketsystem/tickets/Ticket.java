@@ -20,7 +20,11 @@ import java.time.OffsetDateTime;
 // All ticket types share one "tickets" table; ticket_type says which subclass a row is.
 @Entity
 @Table(name = "tickets")
+// Even tho we have Bug, Epic, etc we can use one table for all of them so that
+// is what we are telling JPA here
 @Inheritance(strategy = InheritanceType.SINGLE_TABLE)
+// The DiscriminatorColumn works with the Inheritance to say how can each row
+// know what type of ticket is represents so this tells it that
 @DiscriminatorColumn(name = "ticket_type")
 public abstract class Ticket {
   @Id
@@ -30,6 +34,7 @@ public abstract class Ticket {
   private String title;
 
   // inital column type is always just to go to the backlog
+  // same thing here
   @Enumerated(EnumType.STRING)
   private ColumnType status = ColumnType.BACKLOG;
 
@@ -40,13 +45,16 @@ public abstract class Ticket {
   @ManyToOne
   private Epic epic;
 
-  // Not final: JPA sets fields when loading rows. There are still no setters for them.
+  // Not final: JPA sets fields when loading rows. There are still no setters for
+  // them.
   private String featureType;
   private String taskDescription;
 
   @ManyToOne
   private Developer assignedBy;
 
+  // We need to tell JPA how to persist our Enum, in this case we store it as a
+  // raw string
   @Enumerated(EnumType.STRING)
   private Priority priority;
 
@@ -146,13 +154,15 @@ public abstract class Ticket {
     this.pointEstimate = pointEstimate;
   }
 
-  // Called by Board, which checks the column exists first. Use Board.moveTicket instead.
+  // Called by Board, which checks the column exists first. Use Board.moveTicket
+  // instead.
   public void placeOnBoard(Board board, ColumnType column) {
     this.board = board;
     this.status = column;
   }
 
-  // Tickets are the same if they are the same database row. Unsaved tickets are only
+  // Tickets are the same if they are the same database row. Unsaved tickets are
+  // only
   // equal to themselves.
   @Override
   public boolean equals(Object o) {

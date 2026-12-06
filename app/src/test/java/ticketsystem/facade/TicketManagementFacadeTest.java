@@ -41,6 +41,16 @@ import static org.mockito.Mockito.*;
 
 // Unit tests for the facade with mocked repositories, so they run without a database.
 class TicketManagementFacadeTest {
+    // Fake database IDs. Nothing is saved anywhere; the mocked repositories just hand these back.
+    private static final long DEV_ID = 1;          // Ada, on the board's team
+    private static final long OTHER_DEV_ID = 2;    // Bob, not on the team
+    private static final long NEW_DEV_ID = 4;      // ID "assigned" when a developer is saved
+    private static final long BOARD_ID = 10;
+    private static final long OTHER_BOARD_ID = 11;
+    private static final long EPIC_ID = 5;
+    private static final long STORY_ID = 7;
+    private static final long MISSING_ID = 99;     // no board/ticket/developer has this ID
+
     private TicketRepository tickets;
     private BoardRepository boards;
     private DeveloperRepository developers;
@@ -58,15 +68,15 @@ class TicketManagementFacadeTest {
         events = mock(TicketEventPublisher.class);
         facade = new TicketManagementFacade(tickets, boards, developers, new TicketFactory(), events);
 
-        dev = withId(new Developer("Ada"), 1L);
+        dev = withId(new Developer("Ada"), DEV_ID);
         board = Board.Builder.getNewBuilder("Sprint")
                 .createNColumns(List.of(ColumnType.BACKLOG, ColumnType.IN_PROGRESS, ColumnType.DONE))
                 .addTeamDevelopers(List.of(dev))
                 .build();
-        withId(board, 10L);
+        withId(board, BOARD_ID);
 
-        when(developers.findById(1L)).thenReturn(Optional.of(dev));
-        when(boards.findById(10L)).thenReturn(Optional.of(board));
+        when(developers.findById(DEV_ID)).thenReturn(Optional.of(dev));
+        when(boards.findById(BOARD_ID)).thenReturn(Optional.of(board));
         when(tickets.save(any(Ticket.class))).thenAnswer(inv -> inv.getArgument(0));
         when(boards.save(any(Board.class))).thenAnswer(inv -> inv.getArgument(0));
     }
@@ -93,92 +103,92 @@ class TicketManagementFacadeTest {
     @Test
     void createTicketPlacesItInFirstColumnAndNotifies() {
         CreateStoryRequest request = new CreateStoryRequest("Login", "desc", "Feature", Priority.HIGH,
-                1L, null, 3, null, "details");
+                DEV_ID, null, 3, null, "details");
 
-        TicketResponse response = facade.createTicket(10L, request);
+        TicketResponse response = facade.createTicket(BOARD_ID, request);
 
         assertEquals("Login", response.title());
         assertEquals(ColumnType.BACKLOG, response.status());
-        assertEquals(10L, response.boardId());
+        assertEquals(BOARD_ID, response.boardId());
         verify(tickets).save(any(Story.class));
         verify(events).notifyObservers(eq(Event.CREATE), any(Story.class));
     }
 
     @Test
     void createStoryLinksToEpic() {
-        Epic epic = epicOnBoard(5L);
+        Epic epic = epicOnBoard(EPIC_ID);
         CreateStoryRequest request = new CreateStoryRequest("Child", null, "Feature", Priority.LOW,
-                1L, null, null, 5L, null);
+                DEV_ID, null, null, EPIC_ID, null);
 
-        facade.createTicket(10L, request);
+        facade.createTicket(BOARD_ID, request);
 
         assertEquals(1, epic.getStories().size());
     }
 
     @Test
     void createBugFixLinksToEpic() {
-        Epic epic = epicOnBoard(5L);
+        Epic epic = epicOnBoard(EPIC_ID);
         CreateBugFixRequest request = new CreateBugFixRequest("Crash", null, "Bug", Priority.HIGH,
-                1L, null, null, 5L, "NPE on login");
+                DEV_ID, null, null, EPIC_ID, "NPE on login");
 
-        facade.createTicket(10L, request);
+        facade.createTicket(BOARD_ID, request);
 
         assertEquals(1, epic.getBugFixes().size());
     }
 
     @Test
     void createTicketRejectsNonEpicParent() {
-        storyOnBoard(6L);
+        storyOnBoard(STORY_ID);
         CreateStoryRequest request = new CreateStoryRequest("Child", null, "Feature", Priority.LOW,
-                1L, null, null, 6L, null);
+                DEV_ID, null, null, STORY_ID, null);
 
-        assertThrows(IllegalArgumentException.class, () -> facade.createTicket(10L, request));
+        assertThrows(IllegalArgumentException.class, () -> facade.createTicket(BOARD_ID, request));
     }
 
     @Test
     void createTicketRejectsEpicOnOtherBoard() {
         Board other = withId(Board.Builder.getNewBuilder("Other")
-                .createNColumns(List.of(ColumnType.BACKLOG)).build(), 11L);
-        Epic epic = withId(new Epic("goals", "v1", "Feature", "desc", dev, Priority.HIGH), 5L);
+                .createNColumns(List.of(ColumnType.BACKLOG)).build(), OTHER_BOARD_ID);
+        Epic epic = withId(new Epic("goals", "v1", "Feature", "desc", dev, Priority.HIGH), EPIC_ID);
         other.addTicket(epic);
-        when(tickets.findById(5L)).thenReturn(Optional.of(epic));
+        when(tickets.findById(EPIC_ID)).thenReturn(Optional.of(epic));
         CreateStoryRequest request = new CreateStoryRequest("Child", null, "Feature", Priority.LOW,
-                1L, null, null, 5L, null);
+                DEV_ID, null, null, EPIC_ID, null);
 
-        assertThrows(IllegalArgumentException.class, () -> facade.createTicket(10L, request));
+        assertThrows(IllegalArgumentException.class, () -> facade.createTicket(BOARD_ID, request));
     }
 
     @Test
     void createEpicIgnoresEpicLinking() {
         CreateEpicRequest request = new CreateEpicRequest("Epic", null, "Feature", Priority.HIGH,
-                1L, null, null, "goals", "v1");
+                DEV_ID, null, null, "goals", "v1");
 
-        TicketResponse response = facade.createTicket(10L, request);
+        TicketResponse response = facade.createTicket(BOARD_ID, request);
 
         assertEquals("goals", response.epicGoals());
     }
 
     @Test
     void createTicketOnMissingBoardThrows() {
-        when(boards.findById(99L)).thenReturn(Optional.empty());
+        when(boards.findById(MISSING_ID)).thenReturn(Optional.empty());
         CreateStoryRequest request = new CreateStoryRequest("X", null, "Feature", Priority.LOW,
-                1L, null, null, null, null);
+                DEV_ID, null, null, null, null);
 
-        assertThrows(BoardNotFoundException.class, () -> facade.createTicket(99L, request));
+        assertThrows(BoardNotFoundException.class, () -> facade.createTicket(MISSING_ID, request));
     }
 
     @Test
     void getTicketReturnsDtoOrThrows() {
-        storyOnBoard(7L);
-        when(tickets.findById(8L)).thenReturn(Optional.empty());
+        storyOnBoard(STORY_ID);
+        when(tickets.findById(MISSING_ID)).thenReturn(Optional.empty());
 
-        assertEquals(7L, facade.getTicket(7L).id());
-        assertThrows(TicketNotFoundException.class, () -> facade.getTicket(8L));
+        assertEquals(STORY_ID, facade.getTicket(STORY_ID).id());
+        assertThrows(TicketNotFoundException.class, () -> facade.getTicket(MISSING_ID));
     }
 
     @Test
     void listTicketsMapsAll() {
-        Story story = storyOnBoard(7L);
+        Story story = storyOnBoard(STORY_ID);
         when(tickets.findAll()).thenReturn(List.of(story));
 
         assertEquals(1, facade.listTickets().size());
@@ -186,11 +196,11 @@ class TicketManagementFacadeTest {
 
     @Test
     void updateTicketChangesOnlyGivenFields() {
-        Story story = storyOnBoard(7L);
+        Story story = storyOnBoard(STORY_ID);
         story.setTitle("Old");
         OffsetDateTime due = OffsetDateTime.parse("2026-12-31T00:00:00Z");
 
-        TicketResponse response = facade.updateTicket(7L,
+        TicketResponse response = facade.updateTicket(STORY_ID,
                 new UpdateTicketRequest("New", "new desc", Priority.LOW, due, 5));
 
         assertEquals("New", response.title());
@@ -203,10 +213,10 @@ class TicketManagementFacadeTest {
 
     @Test
     void updateTicketWithEmptyRequestKeepsValues() {
-        Story story = storyOnBoard(7L);
+        Story story = storyOnBoard(STORY_ID);
         story.setTitle("Keep");
 
-        TicketResponse response = facade.updateTicket(7L, new UpdateTicketRequest(null, null, null, null, null));
+        TicketResponse response = facade.updateTicket(STORY_ID, new UpdateTicketRequest(null, null, null, null, null));
 
         assertEquals("Keep", response.title());
         assertEquals(Priority.MEDIUM, response.priority());
@@ -214,11 +224,11 @@ class TicketManagementFacadeTest {
 
     @Test
     void deleteTicketUnlinksFromEpicAndRemovesFromBoard() {
-        Epic epic = epicOnBoard(5L);
-        Story story = storyOnBoard(7L);
+        Epic epic = epicOnBoard(EPIC_ID);
+        Story story = storyOnBoard(STORY_ID);
         epic.addStory(story);
 
-        facade.deleteTicket(7L);
+        facade.deleteTicket(STORY_ID);
 
         assertTrue(epic.getStories().isEmpty());
         assertFalse(board.getAllTickets().contains(story));
@@ -227,11 +237,11 @@ class TicketManagementFacadeTest {
 
     @Test
     void deleteEpicReleasesChildren() {
-        Epic epic = epicOnBoard(5L);
-        Story story = storyOnBoard(7L);
+        Epic epic = epicOnBoard(EPIC_ID);
+        Story story = storyOnBoard(STORY_ID);
         epic.addStory(story);
 
-        facade.deleteTicket(5L);
+        facade.deleteTicket(EPIC_ID);
 
         assertNull(story.getEpic());
         assertTrue(board.getAllTickets().contains(story));
@@ -239,9 +249,9 @@ class TicketManagementFacadeTest {
 
     @Test
     void moveTicketChangesColumn() {
-        storyOnBoard(7L);
+        storyOnBoard(STORY_ID);
 
-        TicketResponse response = facade.moveTicket(7L, ColumnType.IN_PROGRESS);
+        TicketResponse response = facade.moveTicket(STORY_ID, ColumnType.IN_PROGRESS);
 
         assertEquals(ColumnType.IN_PROGRESS, response.status());
         verify(events).notifyObservers(eq(Event.STATUS_CHANGE), any(Story.class));
@@ -249,35 +259,35 @@ class TicketManagementFacadeTest {
 
     @Test
     void assignTicketToBoardMember() {
-        storyOnBoard(7L);
+        storyOnBoard(STORY_ID);
 
-        TicketResponse response = facade.assignTicket(7L, 1L);
+        TicketResponse response = facade.assignTicket(STORY_ID, DEV_ID);
 
-        assertEquals(1L, response.assignee().id());
+        assertEquals(DEV_ID, response.assignee().id());
         verify(events).notifyObservers(eq(Event.REASSIGN), any(Story.class));
     }
 
     @Test
     void assignTicketRejectsDeveloperNotOnBoard() {
-        storyOnBoard(7L);
-        Developer outsider = withId(new Developer("Bob"), 2L);
-        when(developers.findById(2L)).thenReturn(Optional.of(outsider));
+        storyOnBoard(STORY_ID);
+        Developer outsider = withId(new Developer("Bob"), OTHER_DEV_ID);
+        when(developers.findById(OTHER_DEV_ID)).thenReturn(Optional.of(outsider));
 
-        assertThrows(InvalidMoveException.class, () -> facade.assignTicket(7L, 2L));
+        assertThrows(InvalidMoveException.class, () -> facade.assignTicket(STORY_ID, OTHER_DEV_ID));
     }
 
     @Test
     void assignTicketToMissingDeveloperThrows() {
-        storyOnBoard(7L);
-        when(developers.findById(3L)).thenReturn(Optional.empty());
+        storyOnBoard(STORY_ID);
+        when(developers.findById(MISSING_ID)).thenReturn(Optional.empty());
 
-        assertThrows(DeveloperNotFoundException.class, () -> facade.assignTicket(7L, 3L));
+        assertThrows(DeveloperNotFoundException.class, () -> facade.assignTicket(STORY_ID, MISSING_ID));
     }
 
     @Test
     void createBoardWithAndWithoutTeam() {
         BoardResponse withTeam = facade.createBoard(
-                new CreateBoardRequest("Team", List.of(ColumnType.TODO, ColumnType.DONE), List.of(1L)));
+                new CreateBoardRequest("Team", List.of(ColumnType.TODO, ColumnType.DONE), List.of(DEV_ID)));
         BoardResponse noTeam = facade.createBoard(
                 new CreateBoardRequest("Solo", List.of(ColumnType.TODO), null));
 
@@ -290,33 +300,33 @@ class TicketManagementFacadeTest {
     void getAndListBoards() {
         when(boards.findAll()).thenReturn(List.of(board));
 
-        assertEquals("Sprint", facade.getBoard(10L).name());
+        assertEquals("Sprint", facade.getBoard(BOARD_ID).name());
         assertEquals(1, facade.listBoards().size());
     }
 
     @Test
     void getColumnReturnsTicketsOrRejectsMissingColumn() {
-        storyOnBoard(7L);
+        storyOnBoard(STORY_ID);
 
-        List<TicketSummary> backlog = facade.getColumn(10L, ColumnType.BACKLOG);
+        List<TicketSummary> backlog = facade.getColumn(BOARD_ID, ColumnType.BACKLOG);
 
         assertEquals(1, backlog.size());
-        assertThrows(InvalidMoveException.class, () -> facade.getColumn(10L, ColumnType.IN_REVIEW));
+        assertThrows(InvalidMoveException.class, () -> facade.getColumn(BOARD_ID, ColumnType.IN_REVIEW));
     }
 
     @Test
     void addDeveloperToBoard() {
-        Developer bob = withId(new Developer("Bob"), 2L);
-        when(developers.findById(2L)).thenReturn(Optional.of(bob));
+        Developer bob = withId(new Developer("Bob"), OTHER_DEV_ID);
+        when(developers.findById(OTHER_DEV_ID)).thenReturn(Optional.of(bob));
 
-        BoardResponse response = facade.addDeveloperToBoard(10L, 2L);
+        BoardResponse response = facade.addDeveloperToBoard(BOARD_ID, OTHER_DEV_ID);
 
         assertEquals(2, response.developers().size());
     }
 
     @Test
     void createAndListDevelopers() {
-        when(developers.save(any(Developer.class))).thenAnswer(inv -> withId(inv.getArgument(0), 4L));
+        when(developers.save(any(Developer.class))).thenAnswer(inv -> withId(inv.getArgument(0), NEW_DEV_ID));
         when(developers.findAll()).thenReturn(List.of(dev));
 
         DeveloperResponse created = facade.createDeveloper("Grace");

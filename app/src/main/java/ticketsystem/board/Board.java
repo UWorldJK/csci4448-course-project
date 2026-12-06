@@ -47,7 +47,10 @@ public class Board implements IBoard {
   // it is really just a table containing
   // the different types
   // So here we are going to create a separate table for our Columns
+  // EAGER here means we load this with board
   @ElementCollection(fetch = FetchType.EAGER)
+  // bc we created this here we know we automatically need a reference back to the
+  // parent so we have FK in the board_columns table
   // This is going to name the table board columns
   @CollectionTable(name = "board_columns")
   // Store the column as readable words
@@ -59,10 +62,16 @@ public class Board implements IBoard {
   // A ticket's status decides which column it is in; the board just holds the
   // tickets.
   // One board has many tickets
+  // because it is mappedBy the board we know the board owns the relationship that
+  // means the ticket will have a FK that references the board
+  // Cascade means operations passed to board also pass to tickets
+  // any ticket we remove from the list will also be deleted from tickets table
+  // this means we never have to do tickets.delete(xyx) and we can just delegate
+  // to the board
+  // Lazy by default so tickets do not load until we actually touch this list.
   @OneToMany(mappedBy = "board", cascade = CascadeType.ALL, orphanRemoval = true)
   private List<Ticket> tickets = new ArrayList<>();
 
-  // One developer can have many boards and one developer can have many boards
   @ManyToMany
   private List<Developer> devs = new ArrayList<>();
 

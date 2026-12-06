@@ -22,6 +22,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @WebMvcTest(BoardController.class)
 class BoardControllerTest {
+    // Fake IDs; the mocked facade decides what each one returns.
+    private static final long BOARD_ID = 3;
+    private static final long TICKET_ID = 7;
+    private static final long MISSING_ID = 99;
+
     @Autowired
     MockMvc mvc;
 
@@ -30,11 +35,11 @@ class BoardControllerTest {
 
     @Test
     void createTicketPicksSubclassFromTypeField() throws Exception {
-        when(facade.createTicket(eq(3L), any(CreateBugFixRequest.class))).thenReturn(
-                new TicketResponse(7L, TicketType.BUG_FIX, "Crash", null, "Bug", ColumnType.BACKLOG, Priority.HIGHEST,
-                        3L, null, null, null, null, null, null, "Crashes on Safari", null, null, null, null));
+        when(facade.createTicket(eq(BOARD_ID), any(CreateBugFixRequest.class))).thenReturn(
+                new TicketResponse(TICKET_ID, TicketType.BUG_FIX, "Crash", null, "Bug", ColumnType.BACKLOG, Priority.HIGHEST,
+                        BOARD_ID, null, null, null, null, null, null, "Crashes on Safari", null, null, null, null));
 
-        mvc.perform(post("/api/boards/3/tickets")
+        mvc.perform(post("/api/boards/{id}/tickets", BOARD_ID)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"type":"BUG_FIX","title":"Crash","featureType":"Bug","priority":"HIGHEST",
@@ -47,7 +52,7 @@ class BoardControllerTest {
 
     @Test
     void createTicketWithUnknownTypeIsBadRequest() throws Exception {
-        mvc.perform(post("/api/boards/3/tickets")
+        mvc.perform(post("/api/boards/{id}/tickets", BOARD_ID)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"type":"SPIKE","title":"Research","featureType":"Spike","priority":"LOW","assignedById":1}
@@ -57,7 +62,7 @@ class BoardControllerTest {
 
     @Test
     void createTicketMissingRequiredFieldIsBadRequest() throws Exception {
-        mvc.perform(post("/api/boards/3/tickets")
+        mvc.perform(post("/api/boards/{id}/tickets", BOARD_ID)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"type":"STORY","featureType":"Feature","priority":"LOW","assignedById":1}
@@ -77,9 +82,9 @@ class BoardControllerTest {
 
     @Test
     void missingBoardIs404() throws Exception {
-        when(facade.getBoard(5L)).thenThrow(new BoardNotFoundException(5L));
+        when(facade.getBoard(MISSING_ID)).thenThrow(new BoardNotFoundException(MISSING_ID));
 
-        mvc.perform(get("/api/boards/5"))
+        mvc.perform(get("/api/boards/{id}", MISSING_ID))
                 .andExpect(status().isNotFound());
     }
 }
